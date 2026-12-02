@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="sl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0F1413">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Nueve">
+<title>Nueve</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<main id="app">
+
+  <!-- 1 · VNOS -->
+  <section id="tab-vnos" class="tab dark active" aria-label="Vnos">
+    <header class="top">
+      <div>
+        <div class="muted" id="vnos-date"></div>
+        <div class="strong" id="vnos-today">Danes: –</div>
+      </div>
+      <span class="pill" id="queue-pill" hidden></span>
+    </header>
+
+    <div class="camera" id="camera">
+      <img id="preview" alt="Predogled slike" hidden>
+      <label class="shutter-big" id="shutter-big" for="photo-input">
+        <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
+        <span>Slikaj nalog</span>
+      </label>
+      <button class="icon-btn retake" id="retake" type="button" aria-label="Slikaj znova" hidden>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"/></svg>
+      </button>
+      <button class="icon-btn save-phone" id="save-phone" type="button" aria-label="Shrani v telefon" hidden>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>
+      </button>
+      <input type="file" id="photo-input" accept="image/*" capture="environment" hidden>
+    </div>
+
+    <div class="compose">
+      <div class="chips" id="chips"></div>
+      <div class="row">
+        <label for="opis" class="sr">Opis dela</label>
+        <input id="opis" type="text" autocomplete="off" placeholder="npr. 3x cirkon obdelava + glazura">
+        <div class="stepper" id="stepper" hidden>
+          <button type="button" id="minus" aria-label="Manj">−</button>
+          <button type="button" id="plus" aria-label="Več">+</button>
+        </div>
+      </div>
+      <button class="primary send" id="send" type="button">Pošlji</button>
+    </div>
+  </section>
+
+  <!-- 2 · DANES -->
+  <section id="tab-danes" class="tab" aria-label="Danes">
+    <header class="page-head">
+      <div class="muted" id="danes-month"></div>
+      <h1>Danes</h1>
+    </header>
+    <div class="tiles">
+      <div class="tile accent"><span>Ta dan</span><b id="t-day">–</b></div>
+      <div class="tile"><span>Teden</span><b id="t-week">–</b></div>
+      <div class="tile"><span>Mesec</span><b id="t-month">–</b></div>
+    </div>
+    <div class="muted small pad" id="t-split"></div>
+    <div class="daynav">
+      <button class="icon-btn light" id="prev-day" type="button" aria-label="Prejšnji dan">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>
+      </button>
+      <span id="day-label" class="strong"></span>
+      <button class="icon-btn light" id="next-day" type="button" aria-label="Naslednji dan">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+      </button>
+    </div>
+    <div id="entries" class="entries"></div>
+    <div class="muted small pad legend">✓ urejeno · ✗ še čaka · – ni potrebno · rumeno: preveri</div>
+  </section>
+
+  <!-- 3 · OPRAVILA -->
+  <section id="tab-opravila" class="tab" aria-label="Opravila">
+    <header class="page-head"><h1>Opravila</h1></header>
+    <p class="soon">Pride v naslednji verziji.</p>
+  </section>
+
+  <!-- 4 · STATISTIKA -->
+  <section id="tab-statistika" class="tab" aria-label="Statistika">
+    <header class="page-head"><h1>Statistika</h1></header>
+    <p class="soon">Pride v naslednji verziji.</p>
+    <button class="link" id="open-settings" type="button">Nastavitve povezave</button>
+  </section>
+
+  <nav class="tabbar" id="tabbar">
+    <button type="button" data-tab="vnos" class="on"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>Vnos</button>
+    <button type="button" data-tab="danes"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M15 9a3 3 0 1 0 0 6M8 11h5M8 13h5"/></svg>Danes</button>
+    <button type="button" data-tab="opravila"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg>Opravila</button>
+    <button type="button" data-tab="statistika"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Statistika</button>
+  </nav>
+</main>
+
+<!-- Potrdilo / popravek -->
+<dialog id="sheet">
+  <form method="dialog" class="sheet-inner" id="sheet-form">
+    <h2 id="sheet-title">Vpisano</h2>
+    <div id="sheet-lines" class="lines"></div>
+    <div class="total-line"><span>Skupaj</span><b id="sheet-total"></b></div>
+    <div id="edit-box" hidden>
+      <label for="edit-text" class="muted small">Popravi zapis</label>
+      <input id="edit-text" type="text" autocomplete="off">
+    </div>
+    <div class="sheet-actions">
+      <button type="button" class="ghost" id="sheet-edit">Popravi</button>
+      <button type="button" class="ghost danger" id="sheet-delete" hidden>Izbriši</button>
+      <button type="button" class="primary" id="sheet-ok">V redu</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Nastavitve -->
+<dialog id="settings">
+  <form method="dialog" class="sheet-inner" id="settings-form">
+    <h2>Povezava</h2>
+    <p class="muted small">Naslov programa pri Googlu in tvoj PIN. Shranjeno samo v tem telefonu.</p>
+    <label for="s-url" class="muted small">Naslov (URL)</label>
+    <input id="s-url" type="url" autocomplete="off" placeholder="https://script.google.com/macros/s/…/exec">
+    <label for="s-pin" class="muted small">PIN</label>
+    <input id="s-pin" type="password" inputmode="numeric" autocomplete="off">
+    <p class="small" id="s-status"></p>
+    <div class="sheet-actions">
+      <button type="button" class="primary" id="s-save">Shrani in preveri</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="app.js"></script>
+</body>
+</html>
