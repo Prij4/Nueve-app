@@ -30,6 +30,27 @@
       .then(function (j) { if (!j.ok) { var e = new Error(j.error || 'Napaka'); e.server = true; throw e; } return j; });
   }
 
+  // ---------- Hitri predpomnilnik (cenik, dnevi) ----------
+  function cacheGet(k) { try { return JSON.parse(localStorage.getItem('nueve.c.' + k)); } catch (e) { return null; } }
+  function cacheSet(k, v) { try { localStorage.setItem('nueve.c.' + k, JSON.stringify(v)); } catch (e) {} }
+  function loadCenik() {
+    var c = cacheGet('cenik');
+    if (c && Date.now() - c.t < 6 * 3600000) return;
+    api({ action: 'cenik' }).then(function (r) { cacheSet('cenik', { t: Date.now(), map: r.cenik }); }).catch(function () {});
+  }
+  function localCalc(text) {
+    var c = cacheGet('cenik'), map = (c && c.map) || {};
+    var items = window.NueveParser ? window.NueveParser.parse(text) : [];
+    var total = 0;
+    var rows = items.map(function (it) {
+      var cena = map[it.postavka];
+      var z = typeof cena === 'number' ? cena * it.kolicina : 0;
+      total += z;
+      return { postavka: it.postavka, kolicina: it.kolicina, cena: cena, znesek: z };
+    });
+    return { rows: rows, total: total, local: true };
+  }
+
   // ---------- Čakalna vrsta (IndexedDB) ----------
   var dbp = new Promise(function (res, rej) {
     var r = indexedDB.open('nueve', 1);
@@ -62,7 +83,7 @@
           return api({ action: 'add', id: it.id, takenAt: it.takenAt, text: it.text, photo: it.photo })
             .then(function (res) {
               return qDel(it.id).then(function () {
-                if (it.id === showFor) openSheet(res, it.text, it.id);
+                if (it.id === showFor || it.id === sheetId) { if ($('sheet').open && sheetId === it.id) openSheet(res, it.text, it.id, false, 'saved'); }
                 else toast('Poslano: ' + it.text);
               });
             })
@@ -83,7 +104,7 @@
     return new Promise(function (res, rej) {
       var img = new Image();
       img.onload = function () {
-        var max = 1800, w = img.naturalWidth, h = img.naturalHeight;
+        var max = 1600, w = img.naturalWidth, h = img.naturalHeight;
         var s = Math.min(1, max / Math.max(w, h));
         var c = document.createElement('canvas');
         c.width = Math.round(w * s); c.height = Math.round(h * s);
@@ -92,7 +113,7 @@
           var fr = new FileReader();
           fr.onload = function () { res({ blob: b, b64: String(fr.result).split(',')[1], url: URL.createObjectURL(b) }); };
           fr.readAsDataURL(b);
-        }, 'image/jpeg', 0.82);
+        }, 'image/jpeg', 0.78);
         URL.revokeObjectURL(img.src);
       };
       img.onerror = rej;
@@ -167,23 +188,24 @@
     qPut(item).then(function () {
       $('opis').value = ''; sel = null; qty = 1; $('stepper').hidden = true; clearPhoto(); renderChips();
       updatePill();
-      if (!navigator.onLine) { toast('Brez interneta – shranjeno, poslal bom, ko bo povezava'); return; }
-      toast('Pošiljam …');
-      flush(item.id);
+      openSheet(localCalc(text), text, item.id, false, navigator.onLine ? 'saving' : 'offline');
+      if (navigator.onLine) flush(item.id);
     }).catch(function () { toast('Shranjevanje ni uspelo'); });
   });
 
   // ---------- Potrdilo / popravek ----------
   var sheetId = null;
-  function openSheet(res, text, id, editMode) {
+  function openSheet(res, text, id, editMode, state) {
     sheetId = id;
-    $('sheet-title').textContent = editMode ? 'Vnos' : 'Vpisano ✓';
+    var titles = { saving: 'Shranjujem …', saved: 'Vpisano ✓', offline: 'Shranjeno v telefon' };
+    $('sheet-title').textContent = editMode ? 'Vnos' : (titles[state] || 'Vpisano ✓');
+    $('sheet-edit').disabled = state === 'saving' || state === 'offline';
     $('sheet-lines').innerHTML = (res.rows || []).map(function (r) {
       var bad = /NEUVRŠČENO/.test(r.postavka);
       return '<div class="line' + (bad ? ' bad' : '') + '"><span>' + esc(bad ? 'Ne prepoznam – preveri Claude' : r.postavka) +
         ' × ' + esc(r.kolicina) + '</span><b>' + (bad ? '–' : eur(r.znesek)) + '</b></div>';
     }).join('') || '<div class="line"><span>' + esc(text) + '</span></div>';
-    $('sheet-total').textContent = eur(res.total);
+    $('sheet-total').textContent = eur(res.total) + (state === 'offline' ? ' · pošljem, ko bo internet' : '');
     $('edit-text').value = text;
     $('edit-box').hidden = !editMode;
     $('sheet-delete').hidden = !editMode;
@@ -203,7 +225,7 @@
     if (!text) return;
     $('sheet-edit').disabled = true;
     api({ action: 'edit', id: sheetId, text: text }).then(function (res) {
-      openSheet(res, text, sheetId, false);
+      openSheet(res, text, sheetId, false, 'saved');
       $('sheet-title').textContent = 'Popravljeno ✓';
       refreshToday(); if (curTab === 'danes') loadDay();
     }).catch(function (e) { toast(e.server ? e.message : 'Ni povezave – poskusi znova'); })
@@ -222,8 +244,18 @@
     var d = viewDate;
     $('day-label').textContent = niceDate(d);
     $('danes-month').textContent = MONTHS[d.getMonth()].charAt(0).toUpperCase() + MONTHS[d.getMonth()].slice(1) + ' ' + d.getFullYear();
-    $('entries').innerHTML = '<div class="empty">Nalagam …</div>';
+    var key = 'day.' + ymd(d);
+    var cached = cacheGet(key);
+    if (cached) renderDay(cached); else $('entries').innerHTML = '<div class="empty">Nalagam …</div>';
     api({ action: 'day', date: ymd(d) }).then(function (r) {
+      cacheSet(key, r);
+      if (ymd(viewDate) === r.date) renderDay(r);
+    }).catch(function (e) {
+      if (!cached) $('entries').innerHTML = '<div class="empty">' + esc(e.server ? e.message : 'Ni povezave.') + '</div>';
+    });
+  }
+  function renderDay(r) {
+    {
       $('t-day').textContent = eur(r.totals.day);
       $('t-week').textContent = eur(r.totals.week);
       $('t-month').textContent = eur(r.totals.month);
@@ -244,15 +276,17 @@
         });
         $('entries').appendChild(b);
       });
-    }).catch(function (e) {
-      $('entries').innerHTML = '<div class="empty">' + esc(e.server ? e.message : 'Ni povezave.') + '</div>';
-    });
+    }
   }
   $('prev-day').addEventListener('click', function () { viewDate = new Date(viewDate.getTime() - 86400000); loadDay(); });
   $('next-day').addEventListener('click', function () { viewDate = new Date(viewDate.getTime() + 86400000); loadDay(); });
 
   function refreshToday() {
+    var key = 'day.' + ymd(new Date());
+    var c = cacheGet(key);
+    if (c) $('vnos-today').textContent = 'Danes: ' + eur(c.totals.day);
     api({ action: 'day', date: ymd(new Date()) }).then(function (r) {
+      cacheSet(key, r);
       $('vnos-today').textContent = 'Danes: ' + eur(r.totals.day);
     }).catch(function () {});
   }
@@ -283,7 +317,7 @@
     api({ action: 'ping' }).then(function () {
       $('s-status').textContent = 'Povezava deluje ✓';
       setTimeout(function () { $('settings').close(); }, 700);
-      flush(); refreshToday();
+      flush(); refreshToday(); loadCenik();
     }).catch(function (e) { $('s-status').textContent = e.server ? e.message : 'Ni povezave – preveri naslov.'; });
   });
 
@@ -292,7 +326,7 @@
   $('vnos-date').textContent = niceDate(new Date());
   renderChips();
   updatePill();
-  if (!cfg().url) openSettings(); else { flush(); refreshToday(); }
+  if (!cfg().url) openSettings(); else { refreshToday(); loadCenik(); flush(); }
   window.addEventListener('online', function () { flush(); });
   document.addEventListener('visibilitychange', function () { if (!document.hidden) { flush(); $('vnos-date').textContent = niceDate(new Date()); } });
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});

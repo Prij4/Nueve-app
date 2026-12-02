@@ -105,6 +105,7 @@ function doPost(e) {
     if (req.action === 'delete') return json_(del_(req));
     if (req.action === 'day') return json_(day_(req));
     if (req.action === 'ping') return json_({ ok: true });
+    if (req.action === 'cenik') return json_(cenik_());
     return json_({ ok: false, error: 'Neznano dejanje' });
   } catch (err) {
     return json_({ ok: false, error: String(err && err.message || err) });
@@ -239,6 +240,23 @@ function renameFile_(url, name) {
   var m = String(url).match(/[-\w]{25,}/);
   if (!m) return;
   try { DriveApp.getFileById(m[0]).setName(name); } catch (e) {}
+}
+
+// ---------- Cenik (za takojšnje potrdilo v aplikaciji) ----------
+function cenik_() {
+  var sh = SpreadsheetApp.getActive().getSheetByName('Cenik');
+  var v = sh.getRange(2, 1, sh.getLastRow() - 1, 5).getValues();
+  var today = new Date(), best = {};
+  v.forEach(function (r) {
+    var p = r[0], cena = r[3], od = r[4];
+    if (!p || typeof cena !== 'number') return;
+    if (od instanceof Date && od > today) return;
+    var t = od instanceof Date ? od.getTime() : 0;
+    if (!best[p] || t >= best[p].t) best[p] = { t: t, cena: cena };
+  });
+  var out = {};
+  Object.keys(best).forEach(function (k) { out[k] = best[k].cena; });
+  return { ok: true, cenik: out };
 }
 
 // ---------- Pregled dneva ----------
