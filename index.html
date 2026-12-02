@@ -82,14 +82,42 @@
 
   <!-- 3 · OPRAVILA -->
   <section id="tab-opravila" class="tab" aria-label="Opravila">
-    <header class="page-head"><h1>Opravila</h1></header>
-    <p class="soon">Pride v naslednji verziji.</p>
+    <header class="page-head">
+      <div class="muted" id="op-date"></div>
+      <h1>Opravila</h1>
+    </header>
+    <div class="filters" id="op-filters">
+      <button type="button" data-f="danes" class="on">Danes</button>
+      <button type="button" data-f="jutri">Jutri</button>
+      <button type="button" data-f="teden">Teden</button>
+      <button type="button" data-f="vse">Vse</button>
+      <button type="button" data-f="opravljeno">Opravljeno</button>
+    </div>
+    <div id="tasks" class="entries"></div>
+    <div class="pad-btn"><button type="button" class="primary wide" id="task-add">+ Dodaj opravilo</button></div>
   </section>
 
   <!-- 4 · STATISTIKA -->
   <section id="tab-statistika" class="tab" aria-label="Statistika">
-    <header class="page-head"><h1>Statistika</h1></header>
-    <p class="soon">Pride v naslednji verziji.</p>
+    <header class="page-head">
+      <div class="muted" id="st-sub">Zadnjih 12 mesecev</div>
+      <h1>Statistika</h1>
+    </header>
+    <div class="card">
+      <div class="card-head"><b>Zaslužek po mesecih</b><span class="muted small">Matej + Maja</span></div>
+      <div class="bars" id="st-bars"></div>
+      <div class="bar-labels" id="st-labels"></div>
+    </div>
+    <div class="grid2">
+      <div class="tile"><span>Ta mesec do zdaj</span><b id="st-now">–</b><span class="small muted" id="st-now-sub"></span></div>
+      <div class="tile"><span>Napoved meseca</span><b id="st-fc">–</b><span class="small muted" id="st-fc-sub"></span></div>
+      <div class="tile"><span id="st-ly-label">Lani isti mesec</span><b id="st-ly">–</b><span class="small muted" id="st-ly-sub"></span></div>
+      <div class="tile"><span>Povprečje (12 mes.)</span><b id="st-avg">–</b><span class="small muted" id="st-avg-sub"></span></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><b>Delo ta mesec</b><span class="muted small">kosov</span></div>
+      <table class="st-table" id="st-table"></table>
+    </div>
     <button class="link" id="open-settings" type="button">Nastavitve povezave</button>
   </section>
 
@@ -131,6 +159,26 @@
     <p class="small" id="s-status"></p>
     <div class="sheet-actions">
       <button type="button" class="primary" id="s-save">Shrani in preveri</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Opravilo -->
+<dialog id="taskdlg">
+  <form method="dialog" class="sheet-inner">
+    <h2 id="task-title">Novo opravilo</h2>
+    <label for="t-naslov" class="muted small">Kaj</label>
+    <input id="t-naslov" type="text" autocomplete="off" placeholder="npr. Brodar – podložitev">
+    <label for="t-podr" class="muted small">Podrobnosti (neobvezno)</label>
+    <input id="t-podr" type="text" autocomplete="off">
+    <div class="row2">
+      <div><label for="t-rok" class="muted small">Rok</label><input id="t-rok" type="date"></div>
+      <div><label for="t-ura" class="muted small">Ura</label><input id="t-ura" type="time"></div>
+    </div>
+    <div class="sheet-actions">
+      <button type="button" class="ghost danger" id="t-del" hidden>Izbriši</button>
+      <button type="button" class="ghost" id="t-cancel">Prekliči</button>
+      <button type="button" class="primary" id="t-save">Shrani</button>
     </div>
   </form>
 </dialog>

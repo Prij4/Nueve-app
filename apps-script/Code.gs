@@ -106,6 +106,8 @@ function doPost(e) {
     if (req.action === 'day') return json_(day_(req));
     if (req.action === 'ping') return json_({ ok: true });
     if (req.action === 'cenik') return json_(cenik_());
+    if (req.action === 'tasks') return json_(tasks_(req));
+    if (req.action === 'stats') return json_(stats_());
     return json_({ ok: false, error: 'Neznano dejanje' });
   } catch (err) {
     return json_({ ok: false, error: String(err && err.message || err) });
@@ -257,6 +259,101 @@ function cenik_() {
   var out = {};
   Object.keys(best).forEach(function (k) { out[k] = best[k].cena; });
   return { ok: true, cenik: out };
+}
+
+// ---------- Opravila ----------
+function dstr_(v) {
+  if (v instanceof Date) return Utilities.formatDate(v, TZ, 'yyyy-MM-dd');
+  return String(v || '').replace(/^'/, '');
+}
+
+function tasks_(req) {
+  var sh = SpreadsheetApp.getActive().getSheetByName('Opravila');
+  var n = sh.getLastRow();
+  var data = n > 1 ? sh.getRange(2, 1, n - 1, 10).getValues() : [];
+  var rowOf = function (id) { for (var i = 0; i < data.length; i++) if (String(data[i][0]) === String(id)) return i + 2; return 0; };
+  var today = ymd_(new Date());
+  var op = req.op || 'list';
+  if (op === 'add') {
+    var t = req.task || {};
+    var id = 't' + Date.now();
+    sh.appendRow([id, t.naslov || '', t.podrobnosti || '', "'" + (t.rok || today), t.ura ? "'" + t.ura : '', t.vrsta || 'delo', 'odprto', "'" + today, 'aplikacija', '']);
+  } else if (op === 'update') {
+    var r = rowOf(req.id); if (!r) return { ok: false, error: 'Opravilo ni najdeno' };
+    var u = req.task || {};
+    sh.getRange(r, 2, 1, 4).setValues([[u.naslov || '', u.podrobnosti || '', "'" + (u.rok || today), u.ura ? "'" + u.ura : '']]);
+  } else if (op === 'toggle') {
+    var r2 = rowOf(req.id); if (!r2) return { ok: false, error: 'Opravilo ni najdeno' };
+    var done = String(sh.getRange(r2, 7).getValue()) === 'opravljeno';
+    sh.getRange(r2, 7).setValue(done ? 'odprto' : 'opravljeno');
+    sh.getRange(r2, 10).setValue(done ? '' : "'" + today);
+  } else if (op === 'delete') {
+    var r3 = rowOf(req.id); if (!r3) return { ok: false, error: 'Opravilo ni najdeno' };
+    sh.deleteRow(r3);
+  }
+  SpreadsheetApp.flush();
+  n = sh.getLastRow();
+  data = n > 1 ? sh.getRange(2, 1, n - 1, 10).getValues() : [];
+  var weekAgo = ymd_(new Date(Date.now() - 7 * 86400000));
+  var list = [];
+  data.forEach(function (v) {
+    if (!v[0]) return;
+    var status = String(v[6] || 'odprto');
+    var doneOn = dstr_(v[9]);
+    if (status === 'opravljeno' && doneOn && doneOn < weekAgo) return;
+    list.push({ id: String(v[0]), naslov: v[1], podrobnosti: v[2], rok: dstr_(v[3]), ura: dstr_(v[4]), vrsta: v[5] || 'delo', status: status, vir: v[8] });
+  });
+  list.sort(function (a, b) { return (a.rok + (a.ura || '99')).localeCompare(b.rok + (b.ura || '99')); });
+  return { ok: true, tasks: list, today: today };
+}
+
+// ---------- Statistika ----------
+function stats_() {
+  var ss = SpreadsheetApp.getActive();
+  var st = ss.getSheetByName('Statistika');
+  var n = st.getLastRow();
+  var rows = n > 1 ? st.getRange(2, 1, n - 1, 10).getValues() : [];
+  var num = function (x) { return typeof x === 'number' ? x : (x === '' || x === null ? null : Number(x)); };
+  var months = rows.filter(function (r) { return r[0]; }).map(function (r) {
+    return { mesec: dstr_(r[0]), skupaj: num(r[1]), matej: num(r[2]), maja: num(r[3]), cz: num(r[4]), rez: num(r[5]), sep: num(r[6]), kkp: num(r[7]), kkpDone: num(r[8]), majaKos: num(r[9]) };
+  });
+  // Tekoči mesec iz zavihka Vnosi
+  var now = new Date();
+  var cur = Utilities.formatDate(now, TZ, 'yyyy-MM');
+  var fixed = Number(PropertiesService.getScriptProperties().getProperty('FIXED_MATEJ') || 200);
+  var sh = sheet_();
+  var last = lastRow_(sh);
+  var data = last > 1 ? sh.getRange(2, 1, last - 1, 6).getValues() : [];
+  var c = { mesec: cur, matejDelo: 0, maja: 0, cz: 0, rez: 0, sep: 0, kkp: 0, kkpDone: 0, majaKos: 0 };
+  data.forEach(function (v) {
+    if (!(v[0] instanceof Date) || Utilities.formatDate(v[0], TZ, 'yyyy-MM') !== cur) return;
+    var p = String(v[2]), q = Number(v[3]) || 0, z = typeof v[5] === 'number' ? v[5] : 0;
+    if (v[1] === 'Maja') { c.maja += z; c.majaKos += q; return; }
+    c.matejDelo += z;
+    if (p === 'Cirkonska prevleka – obdelovanje') c.cz += q;
+    if (p === 'Cirkonska prevleka – rezkanje') c.rez += q;
+    if (p === 'Cirkonska prevleka – separiranje') c.sep += q;
+    if (p === 'Keramična prevleka – obdelovanje') c.kkp += q;
+    if (p === 'Keramična prevleka – peka' || p === 'Keramična prevleka – komplet') c.kkpDone += q;
+  });
+  c.matej = c.matejDelo + fixed;
+  c.skupaj = c.matej + c.maja;
+  // Napoved po delovnih dneh (pon–pet)
+  var y = now.getFullYear(), m = now.getMonth(), total = 0, elapsed = 0;
+  var todayStr = ymd_(now);
+  for (var d = 1; d <= 31; d++) {
+    var dt = new Date(y, m, d, 12);
+    if (dt.getMonth() !== m) break;
+    var wd = dt.getDay();
+    if (wd === 0 || wd === 6) continue;
+    total++;
+    if (ymd_(dt) <= todayStr) elapsed++;
+  }
+  var f = elapsed ? (c.matejDelo + c.maja) / elapsed * total + fixed : null;
+  var ly = (y - 1) + '-' + String(m + 1).padStart(2, '0');
+  var lastYear = months.filter(function (x) { return x.mesec === ly; })[0] || null;
+  months = months.filter(function (x) { return x.mesec !== cur; });
+  return { ok: true, months: months, current: c, forecast: { skupaj: f, delovnihDni: total, minilo: elapsed }, lastYear: lastYear, fixed: fixed };
 }
 
 // ---------- Pregled dneva ----------

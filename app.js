@@ -291,6 +291,142 @@
     }).catch(function () {});
   }
 
+  // ---------- Opravila ----------
+  var tasks = (cacheGet('tasks') || {}).tasks || [], taskFilter = 'danes', editTask = null;
+  function addDays(n) { return ymd(new Date(Date.now() + n * 86400000)); }
+  function dueLabel(t) {
+    var today = ymd(new Date());
+    var d = t.rok || today;
+    var cls = d < today ? 'late' : d === today ? 'today' : '';
+    var txt;
+    if (d === today) txt = t.ura || 'danes';
+    else if (d === addDays(1)) txt = 'jutri' + (t.ura ? ' ' + t.ura : '');
+    else if (d < today) txt = 'zamuda';
+    else { var p = d.split('-'); txt = +p[2] + '. ' + +p[1] + '.' + (t.ura ? ' ' + t.ura : ''); }
+    return '<span class="due ' + cls + '">' + esc(txt) + '</span>';
+  }
+  function renderTasks() {
+    var today = ymd(new Date()), tom = addDays(1), week = addDays(7);
+    var list = tasks.filter(function (t) {
+      var done = t.status === 'opravljeno', d = t.rok || today;
+      if (taskFilter === 'opravljeno') return done;
+      if (done) return false;
+      if (taskFilter === 'danes') return d <= today;
+      if (taskFilter === 'jutri') return d === tom;
+      if (taskFilter === 'teden') return d <= week;
+      return true;
+    });
+    var box = $('tasks');
+    if (!list.length) { box.innerHTML = '<div class="empty">' + (taskFilter === 'opravljeno' ? 'Ni opravljenih opravil v zadnjem tednu.' : 'Ni odprtih opravil.') + '</div>'; return; }
+    box.innerHTML = '';
+    var groups = { delo: [], admin: [] };
+    list.forEach(function (t) { (t.vrsta === 'admin' ? groups.admin : groups.delo).push(t); });
+    [['delo', 'DELO'], ['admin', 'ADMINISTRACIJA']].forEach(function (g) {
+      if (!groups[g[0]].length) return;
+      var lab = document.createElement('div'); lab.className = 'section-label'; lab.textContent = g[1]; box.appendChild(lab);
+      groups[g[0]].forEach(function (t) {
+        var done = t.status === 'opravljeno';
+        var el = document.createElement('div');
+        el.className = 'task' + (done ? ' done' : '');
+        el.innerHTML = '<button type="button" class="check' + (done ? ' on' : '') + '" aria-label="' + (done ? 'Označi kot neopravljeno' : 'Označi kot opravljeno') + '">' +
+          (done ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>' : '') + '</button>' +
+          '<button type="button" class="t-body"><span class="t-title">' + esc(t.naslov) + '</span>' + (t.podrobnosti ? '<span class="muted small">' + esc(t.podrobnosti) + '</span>' : '') + '</button>' +
+          (done ? '' : dueLabel(t));
+        el.querySelector('.check').addEventListener('click', function () { toggleTask(t); });
+        el.querySelector('.t-body').addEventListener('click', function () { openTask(t); });
+        box.appendChild(el);
+      });
+    });
+  }
+  function taskApi(body) {
+    body.action = 'tasks';
+    return api(body).then(function (r) { tasks = r.tasks; cacheSet('tasks', { tasks: tasks }); renderTasks(); return r; });
+  }
+  function loadTasks() {
+    $('op-date').textContent = niceDate(new Date());
+    renderTasks();
+    taskApi({ op: 'list' }).catch(function (e) { if (!tasks.length) $('tasks').innerHTML = '<div class="empty">' + esc(e.server ? e.message : 'Ni povezave.') + '</div>'; });
+  }
+  function toggleTask(t) {
+    t.status = t.status === 'opravljeno' ? 'odprto' : 'opravljeno'; renderTasks();
+    taskApi({ op: 'toggle', id: t.id }).catch(function () { toast('Ni povezave – poskusi znova'); t.status = t.status === 'opravljeno' ? 'odprto' : 'opravljeno'; renderTasks(); });
+  }
+  function openTask(t) {
+    editTask = t || null;
+    $('task-title').textContent = t ? 'Opravilo' : 'Novo opravilo';
+    $('t-naslov').value = t ? t.naslov : '';
+    $('t-podr').value = t ? (t.podrobnosti || '') : '';
+    $('t-rok').value = t ? t.rok : ymd(new Date());
+    $('t-ura').value = t ? (t.ura || '') : '';
+    $('t-del').hidden = !t;
+    $('taskdlg').showModal();
+    if (!t) setTimeout(function () { $('t-naslov').focus(); }, 50);
+  }
+  $('op-filters').addEventListener('click', function (e) {
+    var b = e.target.closest('button[data-f]'); if (!b) return;
+    taskFilter = b.dataset.f;
+    document.querySelectorAll('#op-filters button').forEach(function (x) { x.classList.toggle('on', x === b); });
+    renderTasks();
+  });
+  $('task-add').addEventListener('click', function () { openTask(null); });
+  $('t-cancel').addEventListener('click', function () { $('taskdlg').close(); });
+  $('t-save').addEventListener('click', function () {
+    var task = { naslov: $('t-naslov').value.trim(), podrobnosti: $('t-podr').value.trim(), rok: $('t-rok').value || ymd(new Date()), ura: $('t-ura').value };
+    if (!task.naslov) { $('t-naslov').focus(); return; }
+    $('t-save').disabled = true;
+    taskApi(editTask ? { op: 'update', id: editTask.id, task: task } : { op: 'add', task: task })
+      .then(function () { $('taskdlg').close(); toast('Shranjeno'); })
+      .catch(function (e) { toast(e.server ? e.message : 'Ni povezave – poskusi znova'); })
+      .then(function () { $('t-save').disabled = false; });
+  });
+  $('t-del').addEventListener('click', function () {
+    if (!editTask || !confirm('Izbrišem to opravilo?')) return;
+    taskApi({ op: 'delete', id: editTask.id }).then(function () { $('taskdlg').close(); toast('Izbrisano'); })
+      .catch(function (e) { toast(e.server ? e.message : 'Ni povezave – poskusi znova'); });
+  });
+
+  // ---------- Statistika ----------
+  var MS = ['jan', 'feb', 'mar', 'apr', 'maj', 'jun', 'jul', 'avg', 'sep', 'okt', 'nov', 'dec'];
+  function pct(a, b) { if (!b) return ''; var p = Math.round((a - b) / b * 100); return (p > 0 ? '+' : '') + p + ' %'; }
+  function eur0(n) { return Math.round(Number(n) || 0).toLocaleString('sl-SI') + ' €'; }
+  function renderStats(r) {
+    var c = r.current;
+    var hist = r.months.slice(-11);
+    var all = hist.concat([{ mesec: c.mesec, skupaj: c.skupaj, cur: true }]);
+    var max = Math.max.apply(null, all.map(function (x) { return x.skupaj || 0; }).concat([r.forecast.skupaj || 0, 1]));
+    $('st-bars').innerHTML = all.map(function (x) {
+      var h = Math.round((x.skupaj || 0) / max * 116);
+      return '<div class="' + (x.cur ? 'cur partial' : '') + '" style="height:' + h + 'px" title="' + esc(x.mesec) + ': ' + eur0(x.skupaj) + '"></div>';
+    }).join('');
+    $('st-labels').innerHTML = all.map(function (x) { var m = +x.mesec.split('-')[1]; return '<span class="' + (x.cur ? 'cur' : '') + '">' + MS[m - 1] + '</span>'; }).join('');
+    var m = +c.mesec.split('-')[1];
+    $('st-sub').textContent = MONTHS[m - 1].charAt(0).toUpperCase() + MONTHS[m - 1].slice(1) + ' ' + c.mesec.split('-')[0] + ' · zadnjih 12 mesecev';
+    $('st-now').textContent = eur(c.skupaj);
+    $('st-now-sub').textContent = 'Matej ' + eur0(c.matej) + ' · Maja ' + eur0(c.maja);
+    var f = r.forecast;
+    $('st-fc').textContent = f.skupaj ? '≈ ' + eur0(f.skupaj) : '–';
+    $('st-fc-sub').textContent = 'delovnih dni ' + f.minilo + '/' + f.delovnihDni + (f.minilo < 5 ? ' · še groba ocena' : '');
+    $('st-ly-label').textContent = 'Lani ' + MONTHS[m - 1];
+    if (r.lastYear) { $('st-ly').textContent = eur0(r.lastYear.skupaj); $('st-ly-sub').textContent = f.skupaj ? 'napoved ' + pct(f.skupaj, r.lastYear.skupaj) : ''; }
+    else { $('st-ly').textContent = '–'; $('st-ly-sub').textContent = 'ni podatka'; }
+    var full = r.months.slice(-12);
+    var avg = function (k) { var v = full.map(function (x) { return x[k]; }).filter(function (x) { return x !== null && x !== undefined && !isNaN(x); }); return v.length ? v.reduce(function (s, x) { return s + x; }, 0) / v.length : null; };
+    var aTot = avg('skupaj');
+    $('st-avg').textContent = aTot ? eur0(aTot) : '–';
+    $('st-avg-sub').textContent = f.skupaj && aTot ? 'napoved ' + pct(f.skupaj, aTot) : '';
+    var ly = r.lastYear || {};
+    var rows = [['Cirkon obdelava + glazura', 'cz'], ['Cirkon rezkanje', 'rez'], ['Separiranje', 'sep'], ['Obdelava ogrodja', 'kkp'], ['KKP dokončane', 'kkpDone'], ['Maja (kosov)', 'majaKos']];
+    $('st-table').innerHTML = '<tr><th>Delo</th><th>zdaj</th><th>povpr.</th><th>lani</th></tr>' + rows.map(function (row) {
+      var a = avg(row[1]);
+      return '<tr><td>' + row[0] + '</td><td><b>' + (c[row[1]] || 0) + '</b></td><td>' + (a === null ? '–' : Math.round(a)) + '</td><td>' + (ly[row[1]] == null ? '–' : ly[row[1]]) + '</td></tr>';
+    }).join('');
+  }
+  function loadStats() {
+    var c = cacheGet('stats'); if (c) renderStats(c);
+    api({ action: 'stats' }).then(function (r) { cacheSet('stats', r); renderStats(r); })
+      .catch(function (e) { if (!c) toast(e.server ? e.message : 'Ni povezave.'); });
+  }
+
   // ---------- Zavihki ----------
   var curTab = 'vnos';
   $('tabbar').addEventListener('click', function (e) {
@@ -301,6 +437,8 @@
     document.querySelectorAll('.tabbar button').forEach(function (x) { x.classList.toggle('on', x === b); });
     document.body.classList.toggle('vnos', curTab === 'vnos');
     if (curTab === 'danes') { viewDate = new Date(); loadDay(); }
+    if (curTab === 'opravila') loadTasks();
+    if (curTab === 'statistika') loadStats();
   });
 
   // ---------- Nastavitve ----------
