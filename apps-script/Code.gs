@@ -270,7 +270,7 @@ function dstr_(v) {
 function tasks_(req) {
   var sh = SpreadsheetApp.getActive().getSheetByName('Opravila');
   var n = sh.getLastRow();
-  var data = n > 1 ? sh.getRange(2, 1, n - 1, 10).getValues() : [];
+  var data = n > 1 ? sh.getRange(2, 1, n - 1, 11).getValues() : [];
   var rowOf = function (id) { for (var i = 0; i < data.length; i++) if (String(data[i][0]) === String(id)) return i + 2; return 0; };
   var today = ymd_(new Date());
   var op = req.op || 'list';
@@ -293,7 +293,7 @@ function tasks_(req) {
   }
   SpreadsheetApp.flush();
   n = sh.getLastRow();
-  data = n > 1 ? sh.getRange(2, 1, n - 1, 10).getValues() : [];
+  data = n > 1 ? sh.getRange(2, 1, n - 1, 11).getValues() : [];
   var weekAgo = ymd_(new Date(Date.now() - 7 * 86400000));
   var list = [];
   data.forEach(function (v) {
@@ -301,7 +301,9 @@ function tasks_(req) {
     var status = String(v[6] || 'odprto');
     var doneOn = dstr_(v[9]);
     if (status === 'opravljeno' && doneOn && doneOn < weekAgo) return;
-    list.push({ id: String(v[0]), naslov: v[1], podrobnosti: v[2], rok: dstr_(v[3]), ura: dstr_(v[4]), vrsta: v[5] || 'delo', status: status, vir: v[8] });
+    var racun = null;
+    try { racun = v[10] ? JSON.parse(v[10]) : null; } catch (e) {}
+    list.push({ id: String(v[0]), naslov: v[1], podrobnosti: v[2], rok: dstr_(v[3]), ura: dstr_(v[4]), vrsta: v[5] || 'delo', status: status, vir: v[8], racun: racun });
   });
   list.sort(function (a, b) { return (a.rok + (a.ura || '99')).localeCompare(b.rok + (b.ura || '99')); });
   return { ok: true, tasks: list, today: today };
@@ -354,6 +356,71 @@ function stats_() {
   var lastYear = months.filter(function (x) { return x.mesec === ly; })[0] || null;
   months = months.filter(function (x) { return x.mesec !== cur; });
   return { ok: true, months: months, current: c, forecast: { skupaj: f, delovnihDni: total, minilo: elapsed }, lastYear: lastYear, fixed: fixed };
+}
+
+// ---------- Računi ob koncu meseca ----------
+var KUPCI = {
+  Matej: { naziv: 'Proizvodnja medicinskih pripomočkov, Matej Brate s.p.', naslov: 'Prečna ulica 5, 1230 Domžale', davcna: 'Davčna št. kupca: 48401625' },
+  Maja: { naziv: 'DENTALLAB zobni laboratorij d.o.o.', naslov: 'Cesta v Kleče 9, 1000 Ljubljana', davcna: 'ID za DDV kupca: 22007270' }
+};
+var MESECI = ['januar', 'februar', 'marec', 'april', 'maj', 'junij', 'julij', 'avgust', 'september', 'oktober', 'november', 'december'];
+
+/** Osnutka računov za mesec ym ('yyyy-MM'): postavka »Modeliranje polnokeramičnih prevlek« 30 €/kos + ostanek kot »Administrativna dela« (> 2 €). */
+function buildInvoices_(ym) {
+  var sh = sheet_();
+  var last = lastRow_(sh);
+  var data = last > 1 ? sh.getRange(2, 1, last - 1, 6).getValues() : [];
+  var sums = { Matej: 0, Maja: 0 };
+  data.forEach(function (v) {
+    if (!(v[0] instanceof Date) || Utilities.formatDate(v[0], TZ, 'yyyy-MM') !== ym) return;
+    var z = typeof v[5] === 'number' ? v[5] : 0;
+    if (v[1] === 'Maja') sums.Maja += z; else sums.Matej += z;
+  });
+  sums.Matej += Number(PropertiesService.getScriptProperties().getProperty('FIXED_MATEJ') || 200);
+  var y = Number(ym.slice(0, 4)), m = Number(ym.slice(5, 7));
+  var lastDay = new Date(y, m, 0).getDate();
+  var nm = m === 12 ? 1 : m + 1, ny = m === 12 ? y + 1 : y;
+  var izdaja = '02.' + String(nm).padStart(2, '0') + '.' + ny;
+  var storitev = '01.' + String(m).padStart(2, '0') + '.' + y + ' - ' + lastDay + '.' + String(m).padStart(2, '0') + '.' + y;
+  var out = [];
+  ['Maja', 'Matej'].forEach(function (k) {
+    var Z = Math.round(sums[k] * 100) / 100;
+    if (Z <= 0) return;
+    var kos = Math.floor(Z / 30), R = Math.round((Z - kos * 30) * 100) / 100;
+    var lines = [{ opis: 'Modeliranje polnokeramičnih prevlek', cena: 30, kolicina: kos, enota: 'kos', znesek: kos * 30 }];
+    if (R > 2) lines.push({ opis: 'Administrativna dela', cena: R, kolicina: 1, enota: 'kos', znesek: R });
+    var total = lines.reduce(function (s, l) { return s + l.znesek; }, 0);
+    out.push({ kupec: k, naziv: KUPCI[k].naziv, naslov: KUPCI[k].naslov, davcna: KUPCI[k].davcna,
+      izdaja: 'Ljubljana, ' + izdaja, rokPlacila: izdaja, storitev: storitev, vrstice: lines, zaPlacilo: total,
+      opomba: R > 0 && R <= 2 ? 'Ostanek ' + R.toFixed(2).replace('.', ',') + ' € je izpuščen (≤ 2 €).' : '' });
+  });
+  return { mesec: ym, racuni: out };
+}
+
+/** Na 1. v mesecu: v Opravila doda »Izdaj račune za <prejšnji mesec>« z osnutkoma računov. */
+function monthlyInvoiceTask() {
+  var now = new Date();
+  var prev = new Date(now.getFullYear(), now.getMonth() - 1, 15);
+  var ym = Utilities.formatDate(prev, TZ, 'yyyy-MM');
+  upsertInvoiceTask_(ym);
+}
+
+function upsertInvoiceTask_(ym) {
+  var sh = SpreadsheetApp.getActive().getSheetByName('Opravila');
+  var inv = buildInvoices_(ym);
+  var m = Number(ym.slice(5, 7)), y = Number(ym.slice(0, 4));
+  var nm = m === 12 ? 1 : m + 1, ny = m === 12 ? y + 1 : y;
+  var rok = ny + '-' + String(nm).padStart(2, '0') + '-02';
+  var podr = inv.racuni.map(function (r) { return r.kupec + ' ' + r.zaPlacilo.toFixed(2).replace('.', ',') + ' €'; }).join(' · ') + ' · Čebelica';
+  var id = 'racun-' + ym;
+  var n = sh.getLastRow();
+  var ids = n > 1 ? sh.getRange(2, 1, n - 1, 1).getValues() : [];
+  var row = 0;
+  for (var i = 0; i < ids.length; i++) if (String(ids[i][0]) === id) row = i + 2;
+  var vals = [id, 'Izdaj račune za ' + MESECI[m - 1], podr, "'" + rok, '', 'admin', 'odprto', "'" + ymd_(new Date()), 'Claude (samodejno)', '', JSON.stringify(inv)];
+  if (row) { sh.getRange(row, 2, 1, 3).setValues([[vals[1], vals[2], vals[3]]]); sh.getRange(row, 11).setValue(vals[10]); }
+  else sh.appendRow(vals);
+  return inv;
 }
 
 // ---------- Pregled dneva ----------
@@ -434,6 +501,12 @@ function setup() {
     if (t.getHandlerFunction() === 'renamePhotos') ScriptApp.deleteTrigger(t);
   });
   ScriptApp.newTrigger('renamePhotos').timeBased().everyMinutes(15).create();
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'monthlyInvoiceTask') ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('monthlyInvoiceTask').timeBased().onMonthDay(1).atHour(6).inTimezone(TZ).create();
+  var op = SpreadsheetApp.getActive().getSheetByName('Opravila');
+  if (op && op.getRange(1, 11).getValue() !== 'Račun (podatki)') op.getRange(1, 11).setValue('Račun (podatki)');
   var p = PropertiesService.getScriptProperties();
   if (!p.getProperty('FOLDER_ID')) p.setProperty('FOLDER_ID', '1IdgAQsEAuBtG3DhIcKrfcze2ql0m4U5s');
   if (!p.getProperty('FIXED_MATEJ')) p.setProperty('FIXED_MATEJ', '200');

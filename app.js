@@ -351,6 +351,30 @@
     t.status = t.status === 'opravljeno' ? 'odprto' : 'opravljeno'; renderTasks();
     taskApi({ op: 'toggle', id: t.id }).catch(function () { toast('Ni povezave – poskusi znova'); t.status = t.status === 'opravljeno' ? 'odprto' : 'opravljeno'; renderTasks(); });
   }
+
+  function money(n) { return (Number(n) || 0).toLocaleString('sl-SI', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  function renderInvoice(r) {
+    var box = $('t-racun');
+    if (!r || !r.racuni || !r.racuni.length) { box.innerHTML = ''; return; }
+    var cp = function (txt) { return '<button type="button" class="cp" data-cp="' + esc(txt) + '">Kopiraj</button>'; };
+    var kv = function (k, v, copy) { return '<div class="kv"><span>' + k + '</span><b>' + esc(v) + '</b>' + (copy ? cp(v) : '') + '</div>'; };
+    box.innerHTML = '<div class="section-label">OSNUTKA RAČUNOV ZA ČEBELICO</div>' + r.racuni.map(function (x) {
+      return '<div class="inv"><h3>' + esc(x.kupec) + ' · ' + money(x.zaPlacilo) + ' €</h3>' +
+        kv('Kupec', x.naziv, true) + kv('Naslov', x.naslov, true) + kv('', x.davcna, false) +
+        kv('Datum izdaje', x.izdaja, false) + kv('Opravljena storitev', x.storitev, true) + kv('Rok plačila', x.rokPlacila, false) +
+        x.vrstice.map(function (l) {
+          return '<div class="ln"><span>' + esc(l.opis) + ' ' + cp(l.opis) + '</span><b>' + money(l.znesek) + ' €</b>' +
+            '<small>' + money(l.cena) + ' € × ' + l.kolicina + ' ' + esc(l.enota) + '</small></div>';
+        }).join('') +
+        '<div class="sum"><span>Za plačilo</span><span>' + money(x.zaPlacilo) + ' €</span></div>' +
+        (x.opomba ? '<div class="inv-note">' + esc(x.opomba) + '</div>' : '') + '</div>';
+    }).join('') + '<div class="inv-note">Številko računa in sklic določi Čebelica. DDV ni obračunan (94. člen ZDDV).</div>';
+    box.querySelectorAll('[data-cp]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        (navigator.clipboard ? navigator.clipboard.writeText(b.dataset.cp) : Promise.reject()).then(function () { toast('Kopirano'); }, function () { toast('Kopiranje ni uspelo'); });
+      });
+    });
+  }
   function openTask(t) {
     editTask = t || null;
     $('task-title').textContent = t ? 'Opravilo' : 'Novo opravilo';
@@ -359,6 +383,7 @@
     $('t-rok').value = t ? t.rok : ymd(new Date());
     $('t-ura').value = t ? (t.ura || '') : '';
     $('t-del').hidden = !t;
+    renderInvoice(t && t.racun);
     $('taskdlg').showModal();
     if (!t) setTimeout(function () { $('t-naslov').focus(); }, 50);
   }
