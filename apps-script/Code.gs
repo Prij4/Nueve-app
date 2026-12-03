@@ -87,6 +87,26 @@ function parse_(text) {
   return out;
 }
 
+// ---------- Maja: osebno delo, ne gre v Messenger ----------
+var MSG_MAJA = 'ne pošilja (Maja)';
+
+function isMaja_(text) { return /\bmaja\b/.test(norm_(text)); }
+
+/** Majino delo = ena postavka KKP – Maja (28 €/kos), količina = prvo število v zapisu. */
+function majaItems_(text) {
+  var t = norm_(text), qty = 1;
+  var m = t.match(/(\d+)/);
+  if (m) qty = parseInt(m[1], 10);
+  else t.split(' ').some(function (w) { if (WORD_NUM[w]) { qty = WORD_NUM[w]; return true; } return false; });
+  var faza = /mostic/.test(t) ? 'mostička' : (/most/.test(t) ? 'most' : 'namenske');
+  return [{ postavka: 'KKP – Maja – ' + faza, kolicina: qty, del: text }];
+}
+
+function itemsFor_(text, kupec) {
+  var items = kupec === 'Maja' ? majaItems_(text) : parse_(text);
+  return items.length ? items : [{ postavka: 'NEUVRŠČENO (preveri)', kolicina: 1, del: text || '' }];
+}
+
 // ---------- HTTP ----------
 function doGet() {
   return json_({ ok: true, app: 'nueve', time: new Date().toISOString() });
@@ -144,11 +164,27 @@ function findRows_(id) {
   return rows;
 }
 
-function folderFor_(date) {
+var MESECI_MAPE = ['01 Januar', '02 Februar', '03 Marec', '04 April', '05 Maj', '06 Junij', '07 Julij', '08 Avgust', '09 September', '10 Oktober', '11 November', '12 December'];
+
+function subFolder_(parent, name) {
+  var it = parent.getFoldersByName(name);
+  return it.hasNext() ? it.next() : parent.createFolder(name);
+}
+
+/** Nueve / Matej|Maja / 2026 / 12 December */
+function folderFor_(date, kupec) {
   var root = DriveApp.getFolderById(PropertiesService.getScriptProperties().getProperty('FOLDER_ID'));
-  var name = Utilities.formatDate(date, TZ, 'yyyy-MM');
-  var it = root.getFoldersByName(name);
-  return it.hasNext() ? it.next() : root.createFolder(name);
+  var who = subFolder_(root, kupec === 'Maja' ? 'Maja' : 'Matej');
+  var year = subFolder_(who, Utilities.formatDate(date, TZ, 'yyyy'));
+  return subFolder_(year, MESECI_MAPE[Number(Utilities.formatDate(date, TZ, 'M')) - 1]);
+}
+
+function fileIdOf_(url) { var m = String(url || '').match(/[-\w]{25,}/); return m ? m[0] : null; }
+
+function moveFile_(url, date, kupec) {
+  var id = fileIdOf_(url);
+  if (!id) return;
+  try { DriveApp.getFileById(id).moveTo(folderFor_(date instanceof Date ? date : new Date(date), kupec)); } catch (e) {}
 }
 
 function fileName_(date, text, pacient) {
@@ -186,16 +222,17 @@ function add_(req) {
   if (findRows_(req.id).length) return Object.assign({ ok: true, duplicate: true }, summary_(req.id));
   var date = req.takenAt ? new Date(req.takenAt) : new Date();
   var day = new Date(Utilities.formatDate(date, TZ, 'yyyy-MM-dd') + 'T12:00:00');
+  var kupec = req.kupec === 'Maja' || isMaja_(req.text) ? 'Maja' : 'Matej';
   var slika = '';
   if (req.photo) {
     var blob = Utilities.newBlob(Utilities.base64Decode(req.photo), 'image/jpeg', fileName_(date, req.text));
-    var file = folderFor_(date).createFile(blob);
+    var file = folderFor_(date, kupec).createFile(blob);
     slika = file.getUrl();
   }
-  var items = parse_(req.text);
-  if (!items.length) items = [{ postavka: 'NEUVRŠČENO (preveri)', kolicina: 1, del: req.text || '' }];
-  var res = writeRows_({ id: req.id, date: day, text: req.text, slika: slika, messenger: slika ? 'čaka' : 'ni slike' }, items);
-  return { ok: true, id: req.id, rows: res.rows, total: res.total, slika: !!slika };
+  var items = itemsFor_(req.text, kupec);
+  var messenger = kupec === 'Maja' ? MSG_MAJA : (slika ? 'čaka' : 'ni slike');
+  var res = writeRows_({ id: req.id, date: day, kupec: kupec, text: req.text, slika: slika, messenger: messenger }, items);
+  return { ok: true, id: req.id, kupec: kupec, rows: res.rows, total: res.total, slika: !!slika };
 }
 
 function summary_(id) {
@@ -215,18 +252,24 @@ function edit_(req) {
   var rows = findRows_(req.id);
   if (!rows.length) return { ok: false, error: 'Vnos ni najden' };
   var first = sh.getRange(rows[0], 1, 1, NCOL).getValues()[0];
+  var oldKupec = first[COL.KUPEC - 1] === 'Maja' ? 'Maja' : 'Matej';
+  var kupec = req.kupec === 'Maja' || req.kupec === 'Matej' ? req.kupec : (isMaja_(req.text) ? 'Maja' : oldKupec);
+  var msg = first[COL.MESSENGER - 1];
+  if (kupec === 'Maja' && msg !== 'poslano') msg = MSG_MAJA;
+  if (kupec === 'Matej' && msg === MSG_MAJA) msg = first[COL.SLIKA - 1] ? 'čaka' : 'ni slike';
   var meta = {
-    id: req.id, date: first[COL.DATUM - 1], kupec: first[COL.KUPEC - 1], text: req.text,
-    slika: first[COL.SLIKA - 1], messenger: first[COL.MESSENGER - 1], pacient: first[COL.PACIENT - 1],
+    id: req.id, date: first[COL.DATUM - 1], kupec: kupec, text: req.text,
+    slika: first[COL.SLIKA - 1], messenger: msg, pacient: first[COL.PACIENT - 1],
     nueve: first[COL.NUEVE - 1] === '✓' ? 'popravljeno – preveri' : (first[COL.NUEVE - 1] || 'čaka'),
-    opomba: 'Popravljeno v aplikaciji ' + Utilities.formatDate(new Date(), TZ, 'd. M. yyyy HH:mm') + '; prej: ' + first[COL.ZAPIS - 1]
+    opomba: 'Popravljeno v aplikaciji ' + Utilities.formatDate(new Date(), TZ, 'd. M. yyyy HH:mm') + '; prej: ' + first[COL.ZAPIS - 1] + (kupec !== oldKupec ? ' (' + oldKupec + ')' : '')
   };
   for (var i = rows.length - 1; i >= 0; i--) sh.deleteRow(rows[i]);
-  var items = parse_(req.text);
-  if (!items.length) items = [{ postavka: 'NEUVRŠČENO (preveri)', kolicina: 1, del: req.text || '' }];
-  var res = writeRows_(meta, items);
-  if (meta.slika) renameFile_(meta.slika, fileName_(meta.date, req.text, meta.pacient));
-  return { ok: true, id: req.id, rows: res.rows, total: res.total };
+  var res = writeRows_(meta, itemsFor_(req.text, kupec));
+  if (meta.slika) {
+    renameFile_(meta.slika, fileName_(meta.date, req.text, meta.pacient));
+    if (kupec !== oldKupec) moveFile_(meta.slika, meta.date, kupec);
+  }
+  return { ok: true, id: req.id, kupec: kupec, rows: res.rows, total: res.total };
 }
 
 function del_(req) {
@@ -493,6 +536,28 @@ function renamePhotos() {
     }
     sh.getRange(i + 2, COL.IME_OK).setValue('✓');
   });
+}
+
+/** Enkratna preureditev: obstoječe slike v Nueve / Matej|Maja / leto / mesec, prazne stare mape v koš. */
+function reorganize() {
+  var sh = sheet_();
+  var n = lastRow_(sh);
+  var data = n > 1 ? sh.getRange(2, 1, n - 1, NCOL).getValues() : [];
+  var done = {}, moved = 0;
+  data.forEach(function (v) {
+    var url = v[COL.SLIKA - 1], d = v[COL.DATUM - 1];
+    if (!url || done[url] || !(d instanceof Date)) return;
+    done[url] = true;
+    moveFile_(url, d, v[COL.KUPEC - 1]);
+    moved++;
+  });
+  var root = DriveApp.getFolderById(PropertiesService.getScriptProperties().getProperty('FOLDER_ID'));
+  var it = root.getFolders(), trashed = [];
+  while (it.hasNext()) {
+    var f = it.next();
+    if (/^\d{4}-\d{2}$/.test(f.getName()) && !f.getFiles().hasNext() && !f.getFolders().hasNext()) { f.setTrashed(true); trashed.push(f.getName()); }
+  }
+  Logger.log('Premaknjenih slik: ' + moved + '; stare prazne mape v koš: ' + trashed.join(', '));
 }
 
 function setup() {

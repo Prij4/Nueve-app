@@ -66,4 +66,24 @@ function parse_(text) {
   return out;
 }
 
-window.NueveParser = { parse: parse_ };
+// ---------- Maja: osebno delo, ne gre v Messenger ----------
+var MSG_MAJA = 'ne pošilja (Maja)';
+
+function isMaja_(text) { return /\bmaja\b/.test(norm_(text)); }
+
+/** Majino delo = ena postavka KKP – Maja (28 €/kos), količina = prvo število v zapisu. */
+function majaItems_(text) {
+  var t = norm_(text), qty = 1;
+  var m = t.match(/(\d+)/);
+  if (m) qty = parseInt(m[1], 10);
+  else t.split(' ').some(function (w) { if (WORD_NUM[w]) { qty = WORD_NUM[w]; return true; } return false; });
+  var faza = /mostic/.test(t) ? 'mostička' : (/most/.test(t) ? 'most' : 'namenske');
+  return [{ postavka: 'KKP – Maja – ' + faza, kolicina: qty, del: text }];
+}
+
+function itemsFor_(text, kupec) {
+  var items = kupec === 'Maja' ? majaItems_(text) : parse_(text);
+  return items.length ? items : [{ postavka: 'NEUVRŠČENO (preveri)', kolicina: 1, del: text || '' }];
+}
+
+window.NueveParser = { parse: parse_, items: itemsFor_, isMaja: isMaja_ };

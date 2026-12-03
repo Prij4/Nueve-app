@@ -38,9 +38,10 @@
     if (c && Date.now() - c.t < 6 * 3600000) return;
     api({ action: 'cenik' }).then(function (r) { cacheSet('cenik', { t: Date.now(), map: r.cenik }); }).catch(function () {});
   }
-  function localCalc(text) {
+  function localCalc(text, kupec) {
     var c = cacheGet('cenik'), map = (c && c.map) || {};
-    var items = window.NueveParser ? window.NueveParser.parse(text) : [];
+    var P = window.NueveParser;
+    var items = P ? (P.items ? P.items(text, kupec === 'Maja' || P.isMaja(text) ? 'Maja' : 'Matej') : P.parse(text)) : [];
     var total = 0;
     var rows = items.map(function (it) {
       var cena = map[it.postavka];
@@ -80,10 +81,10 @@
       var chain = Promise.resolve();
       items.forEach(function (it) {
         chain = chain.then(function () {
-          return api({ action: 'add', id: it.id, takenAt: it.takenAt, text: it.text, photo: it.photo })
+          return api({ action: 'add', id: it.id, takenAt: it.takenAt, text: it.text, photo: it.photo, kupec: it.kupec || 'Matej' })
             .then(function (res) {
               return qDel(it.id).then(function () {
-                if (it.id === showFor || it.id === sheetId) { if ($('sheet').open && sheetId === it.id) openSheet(res, it.text, it.id, false, 'saved'); }
+                if (it.id === showFor || it.id === sheetId) { if ($('sheet').open && sheetId === it.id) openSheet(res, it.text, it.id, false, 'saved', res.kupec); }
                 else toast('Poslano: ' + it.text);
               });
             })
@@ -179,24 +180,43 @@
     if (sel && $('opis').value !== qty + 'x ' + sel) { sel = null; $('stepper').hidden = true; renderChips(); }
   });
 
+  // ---------- Matej / Maja ----------
+  var kupec = 'Matej';
+  function setWho(box, k) {
+    Array.prototype.forEach.call(box.querySelectorAll('.who-btn'), function (b) {
+      var on = b.dataset.k === k; b.classList.toggle('sel', on); b.setAttribute('aria-checked', on ? 'true' : 'false');
+    });
+  }
+  function setKupec(k) {
+    kupec = k; setWho($('who'), k);
+    document.body.classList.toggle('maja-mode', k === 'Maja');
+    $('send').textContent = k === 'Maja' ? 'Shrani za Majo (ne gre v Messenger)' : 'Pošlji';
+    $('opis').placeholder = k === 'Maja' ? 'npr. 6x kkp most' : 'npr. 3x cirkon obdelava + glazura';
+  }
+  $('who').addEventListener('click', function (e) { var b = e.target.closest('.who-btn'); if (b) setKupec(b.dataset.k); });
+  var editKupec = 'Matej';
+  $('edit-who').addEventListener('click', function (e) { var b = e.target.closest('.who-btn'); if (b) { editKupec = b.dataset.k; setWho($('edit-who'), editKupec); } });
+
   // ---------- Pošlji ----------
   $('send').addEventListener('click', function () {
     var text = $('opis').value.trim();
     if (!text) { toast('Napiši, kaj je bilo narejeno'); $('opis').focus(); return; }
-    var item = { id: uuid(), takenAt: new Date().toISOString(), text: text, photo: photoB64, created: Date.now() };
+    var k = kupec === 'Maja' || (window.NueveParser && window.NueveParser.isMaja && window.NueveParser.isMaja(text)) ? 'Maja' : 'Matej';
+    var item = { id: uuid(), takenAt: new Date().toISOString(), text: text, photo: photoB64, created: Date.now(), kupec: k };
     learn(text);
     qPut(item).then(function () {
-      $('opis').value = ''; sel = null; qty = 1; $('stepper').hidden = true; clearPhoto(); renderChips();
+      $('opis').value = ''; sel = null; qty = 1; $('stepper').hidden = true; clearPhoto(); renderChips(); setKupec('Matej');
       updatePill();
-      openSheet(localCalc(text), text, item.id, false, navigator.onLine ? 'saving' : 'offline');
+      openSheet(localCalc(text, k), text, item.id, false, navigator.onLine ? 'saving' : 'offline', k);
       if (navigator.onLine) flush(item.id);
     }).catch(function () { toast('Shranjevanje ni uspelo'); });
   });
 
   // ---------- Potrdilo / popravek ----------
   var sheetId = null;
-  function openSheet(res, text, id, editMode, state) {
+  function openSheet(res, text, id, editMode, state, k) {
     sheetId = id;
+    editKupec = k === 'Maja' ? 'Maja' : 'Matej'; setWho($('edit-who'), editKupec);
     var titles = { saving: 'Shranjujem …', saved: 'Vpisano ✓', offline: 'Shranjeno v telefon' };
     $('sheet-title').textContent = editMode ? 'Vnos' : (titles[state] || 'Vpisano ✓');
     $('sheet-edit').disabled = state === 'saving' || state === 'offline';
@@ -205,7 +225,7 @@
       return '<div class="line' + (bad ? ' bad' : '') + '"><span>' + esc(bad ? 'Ne prepoznam – preveri Claude' : r.postavka) +
         ' × ' + esc(r.kolicina) + '</span><b>' + (bad ? '–' : eur(r.znesek)) + '</b></div>';
     }).join('') || '<div class="line"><span>' + esc(text) + '</span></div>';
-    $('sheet-total').textContent = eur(res.total) + (state === 'offline' ? ' · pošljem, ko bo internet' : '');
+    $('sheet-total').textContent = eur(res.total) + (editKupec === 'Maja' ? ' · Maja – ne gre v Messenger' : '') + (state === 'offline' ? ' · pošljem, ko bo internet' : '');
     $('edit-text').value = text;
     $('edit-box').hidden = !editMode;
     $('sheet-delete').hidden = !editMode;
@@ -224,8 +244,8 @@
     var text = $('edit-text').value.trim();
     if (!text) return;
     $('sheet-edit').disabled = true;
-    api({ action: 'edit', id: sheetId, text: text }).then(function (res) {
-      openSheet(res, text, sheetId, false, 'saved');
+    api({ action: 'edit', id: sheetId, text: text, kupec: editKupec }).then(function (res) {
+      openSheet(res, text, sheetId, false, 'saved', res.kupec);
       $('sheet-title').textContent = 'Popravljeno ✓';
       refreshToday(); if (curTab === 'danes') loadDay();
     }).catch(function (e) { toast(e.server ? e.message : 'Ni povezave – poskusi znova'); })
@@ -268,11 +288,11 @@
         var badge = function (label, st) { return '<span class="b ' + st + '">' + (st === 'ok' ? '✓ ' : st === 'no' ? '✗ ' : '– ') + label + '</span>'; };
         b.innerHTML = '<div class="main"><div class="head"><span class="title">' + esc(e.text) + '</span><span class="amt">' + eur(e.znesek) + '</span></div>' +
           (e.nalog ? '<span class="muted small">' + esc(e.nalog) + '</span>' : '') +
-          '<div class="badges">' + badge('Slika', e.slika) + (e.slika === 'ok' ? badge('Messenger', e.messenger) : '') + badge('Nueve', e.nueve) +
+          '<div class="badges">' + badge('Slika', e.slika) + (e.slika === 'ok' && e.kupec !== 'Maja' ? badge('Messenger', e.messenger) : '') + badge('Nueve', e.nueve) +
           (e.kupec === 'Maja' ? '<span class="b maja">Maja</span>' : '') + (e.preveri ? '<span class="b warn">preveri</span>' : '') + '</div></div>';
         b.addEventListener('click', function () {
           if (!e.id) { toast('Starejši vnos – popravek naredi Claude v klepetu'); return; }
-          openSheet({ rows: [], total: e.znesek }, e.text, e.id, true);
+          openSheet({ rows: [], total: e.znesek }, e.text, e.id, true, null, e.kupec);
         });
         $('entries').appendChild(b);
       });
