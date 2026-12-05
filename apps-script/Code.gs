@@ -128,6 +128,7 @@ function doPost(e) {
     if (req.action === 'cenik') return json_(cenik_());
     if (req.action === 'tasks') return json_(tasks_(req));
     if (req.action === 'stats') return json_(stats_());
+    if (req.action === 'scan') return json_(scan_(req));
     return json_({ ok: false, error: 'Neznano dejanje' });
   } catch (err) {
     return json_({ ok: false, error: String(err && err.message || err) });
@@ -310,10 +311,81 @@ function dstr_(v) {
   return String(v || '').replace(/^'/, '');
 }
 
+var SCAN_WAIT = 'slika – čaka Claude';
+
+/** Nalog slikan v zavihku Opravila: slika gre začasno v Drive, Claude jo razbere in naredi opravilo, nato se slika izbriše. */
+function scan_(req) {
+  var sh = SpreadsheetApp.getActive().getSheetByName('Opravila');
+  var ids = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues() : [];
+  for (var i = 0; i < ids.length; i++) if (String(ids[i][0]) === String(req.id)) return tasks_({ op: 'list' });
+  if (!req.photo) return { ok: false, error: 'Ni slike' };
+  var root = DriveApp.getFolderById(PropertiesService.getScriptProperties().getProperty('FOLDER_ID'));
+  var tmp = subFolder_(root, '_Nalogi za opravila (začasno)');
+  var when = req.takenAt ? new Date(req.takenAt) : new Date();
+  var file = tmp.createFile(Utilities.newBlob(Utilities.base64Decode(req.photo), 'image/jpeg', Utilities.formatDate(when, TZ, 'yyyy-MM-dd HH-mm') + ' nalog.jpg'));
+  var today = ymd_(new Date());
+  sh.appendRow([req.id, 'Nov nalog – Claude ga bo prebral', req.note || '', "'" + today, '', 'delo', 'odprto', "'" + today, SCAN_WAIT, '', '', file.getUrl()]);
+  return tasks_({ op: 'list' });
+}
+
+/** Ko Claude opravilo izpolni (Vir ni več »čaka«), slika naloga gre v koš – nikamor se ne shranjuje. */
+function cleanupScans_() {
+  var sh = SpreadsheetApp.getActive().getSheetByName('Opravila');
+  var n = sh.getLastRow();
+  if (n < 2) return;
+  var v = sh.getRange(2, 1, n - 1, 12).getValues();
+  v.forEach(function (r, i) {
+    if (!r[11] || r[8] === SCAN_WAIT) return;
+    var id = fileIdOf_(r[11]);
+    try { if (id) DriveApp.getFileById(id).setTrashed(true); } catch (e) {}
+    sh.getRange(i + 2, 12).setValue('');
+  });
+}
+
+function dmy_(ds) { var p = ds.split('-'); return Number(p[2]) + '. ' + Number(p[1]) + '.'; }
+
+/** Samodejna opravila iz tabele Vnosi (ne zapisujejo se nikamor, izginejo, ko je stvar urejena). */
+function autoTasks_(today) {
+  var sh = sheet_();
+  var n = lastRow_(sh);
+  var data = n > 1 ? sh.getRange(2, 1, n - 1, NCOL).getValues() : [];
+  var msg = {}, msgCount = 0, msgFirst = null, wait = {}, waitFirst = null, prev = {}, out = [];
+  data.forEach(function (v) {
+    var d = v[COL.DATUM - 1];
+    if (!(d instanceof Date)) return;
+    var ds = ymd_(d);
+    if (ds < '2026-12-01') return;
+    var key = v[COL.APP_ID - 1] || (ds + '|' + v[COL.ZAPIS - 1]);
+    var m = String(v[COL.MESSENGER - 1] || ''), q = String(v[COL.NUEVE - 1] || '');
+    if (m === 'čaka' && v[COL.KUPEC - 1] !== 'Maja' && ds < today && !msg[key]) {
+      msg[key] = 1; msgCount++; if (!msgFirst || ds < msgFirst) msgFirst = ds;
+    }
+    if ((q === 'čaka' || q === 'popravljeno – preveri') && ds < today && !wait[key]) {
+      wait[key] = 1; if (!waitFirst || ds < waitFirst) waitFirst = ds;
+    }
+    if ((/preveri/.test(q) && q !== 'popravljeno – preveri') || /NEUVRŠČENO/.test(v[COL.POSTAVKA - 1])) {
+      if (prev[key]) return;
+      prev[key] = 1;
+      out.push({ id: 'auto-prev-' + key, auto: 'preveri', entryId: v[COL.APP_ID - 1] || null, text: v[COL.ZAPIS - 1], kupec: v[COL.KUPEC - 1],
+        naslov: 'Preglej: ' + v[COL.ZAPIS - 1] + ' (' + dmy_(ds) + ')',
+        podrobnosti: String(v[COL.OPOMBA - 1] || '').replace(/^Vnos iz aplikacije\s*·?\s*/, '') || 'Claude ni bil prepričan – preveri zapis.',
+        rok: ds, ura: '', vrsta: 'admin', status: 'odprto' });
+    }
+  });
+  if (msgCount) out.unshift({ id: 'auto-msg', auto: 'messenger', naslov: 'Slike čakajo za Messenger: ' + msgCount,
+    podrobnosti: 'Od ' + dmy_(msgFirst) + '. Prižgi računalnik (Chrome) ali Claudu napiši »o« – pošlje jih sam.',
+    rok: msgFirst, ura: '', vrsta: 'admin', status: 'odprto' });
+  var wc = Object.keys(wait).length;
+  if (wc) out.unshift({ id: 'auto-wait', auto: 'claude', naslov: 'Vnosi še niso vpisani v Nueve: ' + wc,
+    podrobnosti: 'Od ' + dmy_(waitFirst) + '. Claude jih bo obdelal ob naslednjem zagonu; če ostane, mu napiši v klepet.',
+    rok: waitFirst, ura: '', vrsta: 'admin', status: 'odprto' });
+  return out;
+}
+
 function tasks_(req) {
   var sh = SpreadsheetApp.getActive().getSheetByName('Opravila');
   var n = sh.getLastRow();
-  var data = n > 1 ? sh.getRange(2, 1, n - 1, 11).getValues() : [];
+  var data = n > 1 ? sh.getRange(2, 1, n - 1, 12).getValues() : [];
   var rowOf = function (id) { for (var i = 0; i < data.length; i++) if (String(data[i][0]) === String(id)) return i + 2; return 0; };
   var today = ymd_(new Date());
   var op = req.op || 'list';
@@ -336,7 +408,7 @@ function tasks_(req) {
   }
   SpreadsheetApp.flush();
   n = sh.getLastRow();
-  data = n > 1 ? sh.getRange(2, 1, n - 1, 11).getValues() : [];
+  data = n > 1 ? sh.getRange(2, 1, n - 1, 12).getValues() : [];
   var weekAgo = ymd_(new Date(Date.now() - 7 * 86400000));
   var list = [];
   data.forEach(function (v) {
@@ -346,8 +418,9 @@ function tasks_(req) {
     if (status === 'opravljeno' && doneOn && doneOn < weekAgo) return;
     var racun = null;
     try { racun = v[10] ? JSON.parse(v[10]) : null; } catch (e) {}
-    list.push({ id: String(v[0]), naslov: v[1], podrobnosti: v[2], rok: dstr_(v[3]), ura: dstr_(v[4]), vrsta: v[5] || 'delo', status: status, vir: v[8], racun: racun });
+    list.push({ id: String(v[0]), naslov: v[1], podrobnosti: v[2], rok: dstr_(v[3]), ura: dstr_(v[4]), vrsta: v[5] || 'delo', status: status, vir: v[8], racun: racun, bere: v[8] === SCAN_WAIT });
   });
+  list = autoTasks_(today).concat(list);
   list.sort(function (a, b) { return (a.rok + (a.ura || '99')).localeCompare(b.rok + (b.ura || '99')); });
   return { ok: true, tasks: list, today: today };
 }
@@ -522,6 +595,7 @@ function day_(req) {
 
 // ---------- Samodejno preimenovanje slik (ko Claude vpiše pacienta) ----------
 function renamePhotos() {
+  try { cleanupScans_(); } catch (e) {}
   var sh = sheet_();
   var n = lastRow_(sh);
   if (n < 2) return;
@@ -572,6 +646,7 @@ function setup() {
   ScriptApp.newTrigger('monthlyInvoiceTask').timeBased().onMonthDay(1).atHour(6).inTimezone(TZ).create();
   var op = SpreadsheetApp.getActive().getSheetByName('Opravila');
   if (op && op.getRange(1, 11).getValue() !== 'Račun (podatki)') op.getRange(1, 11).setValue('Račun (podatki)');
+  if (op && op.getRange(1, 12).getValue() !== 'Slika naloga (začasno)') op.getRange(1, 12).setValue('Slika naloga (začasno)');
   var p = PropertiesService.getScriptProperties();
   if (!p.getProperty('FOLDER_ID')) p.setProperty('FOLDER_ID', '1IdgAQsEAuBtG3DhIcKrfcze2ql0m4U5s');
   if (!p.getProperty('FIXED_MATEJ')) p.setProperty('FIXED_MATEJ', '200');

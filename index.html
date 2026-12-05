@@ -98,7 +98,13 @@
       <button type="button" data-f="opravljeno">Opravljeno</button>
     </div>
     <div id="tasks" class="entries"></div>
-    <div class="pad-btn"><button type="button" class="primary wide" id="task-add">+ Dodaj opravilo</button></div>
+    <div class="pad-btn add-row">
+      <button type="button" class="primary wide" id="task-add">+ Dodaj opravilo</button>
+      <label class="scan-btn" for="scan-input" aria-label="Slikaj nalog – Claude naredi opravilo" title="Slikaj nalog">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
+      </label>
+      <input type="file" id="scan-input" accept="image/*" capture="environment" hidden>
+    </div>
   </section>
 
   <!-- 4 · STATISTIKA -->

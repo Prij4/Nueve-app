@@ -81,6 +81,13 @@
       var chain = Promise.resolve();
       items.forEach(function (it) {
         chain = chain.then(function () {
+          if (it.type === 'scan') {
+            return api({ action: 'scan', id: it.id, takenAt: it.takenAt, photo: it.photo })
+              .then(function (r) {
+                return qDel(it.id).then(function () { tasks = r.tasks; cacheSet('tasks', { tasks: tasks }); if (curTab === 'opravila') renderTasks(); });
+              })
+              .catch(function (e) { if (e.server) toast('Napaka: ' + e.message); throw e; });
+          }
           return api({ action: 'add', id: it.id, takenAt: it.takenAt, text: it.text, photo: it.photo, kupec: it.kupec || 'Matej' })
             .then(function (res) {
               return qDel(it.id).then(function () {
@@ -347,17 +354,40 @@
       groups[g[0]].forEach(function (t) {
         var done = t.status === 'opravljeno';
         var el = document.createElement('div');
-        el.className = 'task' + (done ? ' done' : '');
-        el.innerHTML = '<button type="button" class="check' + (done ? ' on' : '') + '" aria-label="' + (done ? 'Označi kot neopravljeno' : 'Označi kot opravljeno') + '">' +
-          (done ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>' : '') + '</button>' +
-          '<button type="button" class="t-body"><span class="t-title">' + esc(t.naslov) + '</span>' + (t.podrobnosti ? '<span class="muted small">' + esc(t.podrobnosti) + '</span>' : '') + '</button>' +
-          (done ? '' : dueLabel(t));
-        el.querySelector('.check').addEventListener('click', function () { toggleTask(t); });
-        el.querySelector('.t-body').addEventListener('click', function () { openTask(t); });
+        el.className = 'task' + (done ? ' done' : '') + (t.auto ? ' auto' : '') + (t.bere ? ' bere' : '');
+        var mark = t.auto ? '<span class="auto-ico" aria-hidden="true">!</span>' : t.bere ?
+          '<span class="auto-ico cam" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></span>' :
+          '<button type="button" class="check' + (done ? ' on' : '') + '" aria-label="' + (done ? 'Označi kot neopravljeno' : 'Označi kot opravljeno') + '">' +
+          (done ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>' : '') + '</button>';
+        el.innerHTML = mark +
+          '<button type="button" class="t-body"><span class="t-title">' + esc(t.naslov) + '</span>' + (t.podrobnosti ? '<span class="muted small">' + esc(t.podrobnosti) + '</span>' : '') +
+          (t.bere ? '<span class="muted small">Claude prebere nalog in izpolni opravilo (v eni uri).</span>' : '') + '</button>' +
+          (done || t.auto || t.bere ? '' : dueLabel(t));
+        if (el.querySelector('.check')) el.querySelector('.check').addEventListener('click', function () { toggleTask(t); });
+        el.querySelector('.t-body').addEventListener('click', function () {
+          if (t.auto === 'preveri' && t.entryId) { openSheet({ rows: [], total: 0 }, t.text, t.entryId, true, null, t.kupec); return; }
+          if (t.auto) { toast(t.podrobnosti); return; }
+          if (t.bere) { toast('Claude še bere nalog – opravilo se izpolni samo.'); return; }
+          openTask(t);
+        });
         box.appendChild(el);
       });
     });
   }
+  $('scan-input').addEventListener('change', function (e) {
+    var f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    resize(f).then(function (r) {
+      var item = { type: 'scan', id: 's' + Date.now(), takenAt: new Date().toISOString(), photo: r.b64, created: Date.now() };
+      return qPut(item).then(function () {
+        tasks.push({ id: item.id, naslov: 'Nov nalog – Claude ga bo prebral', podrobnosti: '', rok: ymd(new Date()), ura: '', vrsta: 'delo', status: 'odprto', bere: true });
+        renderTasks(); updatePill();
+        toast(navigator.onLine ? 'Nalog poslan – Claude naredi opravilo' : 'Shranjeno – pošljem, ko bo internet');
+        if (navigator.onLine) flush();
+      });
+    }).catch(function () { toast('Slike ni bilo mogoče prebrati'); });
+  });
   function taskApi(body) {
     body.action = 'tasks';
     return api(body).then(function (r) { tasks = r.tasks; cacheSet('tasks', { tasks: tasks }); renderTasks(); return r; });
