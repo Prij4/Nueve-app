@@ -185,7 +185,55 @@
   $('minus').addEventListener('click', function () { if (sel && qty > 1) { qty--; writeOpis(); } });
   $('opis').addEventListener('input', function () {
     if (sel && $('opis').value !== qty + 'x ' + sel) { sel = null; $('stepper').hidden = true; renderChips(); }
+    suggest();
   });
+
+  // ---------- Predlogi med tipkanjem ----------
+  var EXTRA_PHRASES = ['printanje modela', 'reparatura', 'pmma', 'maryland', 'podložitev', 'pošta', 'kkp komplet', 'kovinska keramika obdelava', 'fasetirana prevleka bela', 'začasna proteza', 'funkcijska žlica', 'kkp most', 'kkp namenske'];
+  var WORDQ = { enkrat: 1, dvakrat: 2, trikrat: 3, stirikrat: 4, stiri: 4, petkrat: 5, sestkrat: 6, sedemkrat: 7, osemkrat: 8, devetkrat: 9, desetkrat: 10 };
+  function fold(x) { return String(x).toLowerCase().replace(/č/g, 'c').replace(/š/g, 's').replace(/ž/g, 'z').replace(/z/g, 's').replace(/\s+/g, ' ').trim(); }
+  function allPhrases() {
+    var used = {};
+    try { used = JSON.parse(localStorage.getItem(LS_PHR)) || {}; } catch (e) {}
+    var all = DEFAULT_PHRASES.concat(EXTRA_PHRASES);
+    Object.keys(used).forEach(function (p) { if (all.indexOf(p) < 0) all.push(p); });
+    return all.map(function (p) { return { p: p, n: used[p] || 0 }; });
+  }
+  function suggest() {
+    var box = $('sugg'), val = $('opis').value;
+    var cut = Math.max(val.lastIndexOf(','), val.lastIndexOf(';'));
+    var head = cut >= 0 ? val.slice(0, cut + 1) + ' ' : '';
+    var seg = val.slice(cut + 1).replace(/^\s+/, '');
+    var m = seg.match(/^(\d+)\s*(x|×|-?\s?krat)?\s*/i), q = '', rest = seg;
+    if (m) { q = m[1]; rest = seg.slice(m[0].length); }
+    else { var w = fold(seg.split(' ')[0]); if (WORDQ[w] && seg.indexOf(' ') > 0) { q = String(WORDQ[w]); rest = seg.slice(seg.indexOf(' ') + 1); } }
+    var f = fold(rest);
+    if (f.length < 2 || sel) { box.hidden = true; box.innerHTML = ''; return; }
+    var toks = f.split(' ');
+    var hits = allPhrases().filter(function (o) {
+      var pf = fold(o.p), pw = pf.split(' ');
+      if (pf === f) return false;
+      return toks.every(function (t, i) {
+        if (t === '+') return true;
+        var last = i === toks.length - 1;
+        return pw.some(function (x) { return last ? x.indexOf(t) === 0 : (x.indexOf(t) === 0 || t.indexOf(x) === 0 || x.slice(0, 4) === t.slice(0, 4)); });
+      });
+    }).sort(function (a, b) { return b.n - a.n; }).slice(0, 4);
+    if (!hits.length) { box.hidden = true; box.innerHTML = ''; return; }
+    box.innerHTML = '';
+    hits.forEach(function (o) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'chip sugg-chip'; b.textContent = (q ? q + 'x ' : '') + o.p;
+      b.addEventListener('mousedown', function (e) { e.preventDefault(); });
+      b.addEventListener('click', function () {
+        $('opis').value = head + (q || '1') + 'x ' + o.p;
+        box.hidden = true; box.innerHTML = '';
+        $('opis').focus();
+      });
+      box.appendChild(b);
+    });
+    box.hidden = false;
+  }
 
   // ---------- Matej / Maja ----------
   var kupec = 'Matej';
@@ -212,7 +260,7 @@
     var item = { id: uuid(), takenAt: new Date().toISOString(), text: text, photo: photoB64, created: Date.now(), kupec: k };
     learn(text);
     qPut(item).then(function () {
-      $('opis').value = ''; sel = null; qty = 1; $('stepper').hidden = true; clearPhoto(); renderChips(); setKupec('Matej');
+      $('opis').value = ''; sel = null; qty = 1; $('stepper').hidden = true; clearPhoto(); renderChips(); setKupec('Matej'); $('sugg').hidden = true;
       updatePill();
       openSheet(localCalc(text, k), text, item.id, false, navigator.onLine ? 'saving' : 'offline', k);
       if (navigator.onLine) flush(item.id);
@@ -319,7 +367,7 @@
   }
 
   // ---------- Opravila ----------
-  var tasks = (cacheGet('tasks') || {}).tasks || [], taskFilter = 'danes', editTask = null;
+  var tasks = (cacheGet('tasks') || {}).tasks || [], taskFilter = 'odprto', editTask = null;
   function addDays(n) { return ymd(new Date(Date.now() + n * 86400000)); }
   function dueLabel(t) {
     var today = ymd(new Date());
@@ -332,46 +380,62 @@
     else { var p = d.split('-'); txt = +p[2] + '. ' + +p[1] + '.' + (t.ura ? ' ' + t.ura : ''); }
     return '<span class="due ' + cls + '">' + esc(txt) + '</span>';
   }
-  function renderTasks() {
-    var today = ymd(new Date()), tom = addDays(1), week = addDays(7);
-    var list = tasks.filter(function (t) {
-      var done = t.status === 'opravljeno', d = t.rok || today;
-      if (taskFilter === 'opravljeno') return done;
-      if (done) return false;
-      if (taskFilter === 'danes') return d <= today;
-      if (taskFilter === 'jutri') return d === tom;
-      if (taskFilter === 'teden') return d <= week;
-      return true;
+  function dayHead(d, today) {
+    var dt = new Date(d + 'T12:00:00');
+    var nice = DAYS[dt.getDay()] + ', ' + dt.getDate() + '. ' + (dt.getMonth() + 1) + '.';
+    if (d === today) return 'Danes · ' + nice;
+    if (d === addDays(1)) return 'Jutri · ' + nice;
+    return nice.charAt(0).toUpperCase() + nice.slice(1);
+  }
+  function taskEl(t) {
+    var done = t.status === 'opravljeno';
+    var el = document.createElement('div');
+    el.className = 'task' + (done ? ' done' : '') + (t.auto ? ' auto' : '') + (t.bere ? ' bere' : '');
+    var mark = t.auto ? '<span class="auto-ico" aria-hidden="true">!</span>' : t.bere ?
+      '<span class="auto-ico cam" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></span>' :
+      '<button type="button" class="check' + (done ? ' on' : '') + '" aria-label="' + (done ? 'Označi kot neopravljeno' : 'Označi kot opravljeno') + '">' +
+      (done ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>' : '') + '</button>';
+    el.innerHTML = mark +
+      '<button type="button" class="t-body"><span class="t-title">' + esc(t.naslov) + '</span>' + (t.podrobnosti ? '<span class="muted small">' + esc(t.podrobnosti) + '</span>' : '') +
+      (t.bere ? '<span class="muted small">Claude prebere nalog in izpolni opravilo (v eni uri).</span>' : '') + '</button>' +
+      (done || t.auto || t.bere ? '' : dueLabel(t));
+    if (el.querySelector('.check')) el.querySelector('.check').addEventListener('click', function () { toggleTask(t); });
+    el.querySelector('.t-body').addEventListener('click', function () {
+      if (t.auto === 'preveri' && t.entryId) { openSheet({ rows: [], total: 0 }, t.text, t.entryId, true, null, t.kupec); return; }
+      if (t.auto) { toast(t.podrobnosti); return; }
+      if (t.bere) { toast('Claude še bere nalog – opravilo se izpolni samo.'); return; }
+      openTask(t);
     });
+    return el;
+  }
+  function renderTasks() {
+    var today = ymd(new Date());
     var box = $('tasks');
-    if (!list.length) { box.innerHTML = '<div class="empty">' + (taskFilter === 'opravljeno' ? 'Ni opravljenih opravil v zadnjem tednu.' : 'Ni odprtih opravil.') + '</div>'; return; }
     box.innerHTML = '';
-    var groups = { delo: [], admin: [] };
-    list.forEach(function (t) { (t.vrsta === 'admin' ? groups.admin : groups.delo).push(t); });
-    [['delo', 'DELO'], ['admin', 'ADMINISTRACIJA']].forEach(function (g) {
-      if (!groups[g[0]].length) return;
-      var lab = document.createElement('div'); lab.className = 'section-label'; lab.textContent = g[1]; box.appendChild(lab);
-      groups[g[0]].forEach(function (t) {
-        var done = t.status === 'opravljeno';
-        var el = document.createElement('div');
-        el.className = 'task' + (done ? ' done' : '') + (t.auto ? ' auto' : '') + (t.bere ? ' bere' : '');
-        var mark = t.auto ? '<span class="auto-ico" aria-hidden="true">!</span>' : t.bere ?
-          '<span class="auto-ico cam" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></span>' :
-          '<button type="button" class="check' + (done ? ' on' : '') + '" aria-label="' + (done ? 'Označi kot neopravljeno' : 'Označi kot opravljeno') + '">' +
-          (done ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>' : '') + '</button>';
-        el.innerHTML = mark +
-          '<button type="button" class="t-body"><span class="t-title">' + esc(t.naslov) + '</span>' + (t.podrobnosti ? '<span class="muted small">' + esc(t.podrobnosti) + '</span>' : '') +
-          (t.bere ? '<span class="muted small">Claude prebere nalog in izpolni opravilo (v eni uri).</span>' : '') + '</button>' +
-          (done || t.auto || t.bere ? '' : dueLabel(t));
-        if (el.querySelector('.check')) el.querySelector('.check').addEventListener('click', function () { toggleTask(t); });
-        el.querySelector('.t-body').addEventListener('click', function () {
-          if (t.auto === 'preveri' && t.entryId) { openSheet({ rows: [], total: 0 }, t.text, t.entryId, true, null, t.kupec); return; }
-          if (t.auto) { toast(t.podrobnosti); return; }
-          if (t.bere) { toast('Claude še bere nalog – opravilo se izpolni samo.'); return; }
-          openTask(t);
-        });
-        box.appendChild(el);
-      });
+    var add = function (label, list, cls) {
+      if (!list.length) return;
+      var lab = document.createElement('div'); lab.className = 'day-label' + (cls ? ' ' + cls : ''); lab.textContent = label; box.appendChild(lab);
+      list.forEach(function (t) { box.appendChild(taskEl(t)); });
+    };
+    var byTime = function (a, b) { return ((a.rok || '') + (a.ura || '99')).localeCompare((b.rok || '') + (b.ura || '99')); };
+    if (taskFilter === 'opravljeno') {
+      var done = tasks.filter(function (t) { return t.status === 'opravljeno'; }).sort(byTime).reverse();
+      if (!done.length) { box.innerHTML = '<div class="empty">Ni opravljenih opravil v zadnjem tednu.</div>'; return; }
+      add('Opravljeno v zadnjem tednu', done);
+      return;
+    }
+    var open = tasks.filter(function (t) { return t.status !== 'opravljeno'; });
+    add('Za pregled', open.filter(function (t) { return t.auto; }), 'warn');
+    var work = open.filter(function (t) { return !t.auto; });
+    var days = {};
+    work.forEach(function (t) { var d = (t.rok || today) < today ? today : (t.rok || today); (days[d] = days[d] || []).push(t); });
+    if (!days[today]) days[today] = [];
+    if (!days[addDays(1)]) days[addDays(1)] = [];
+    Object.keys(days).sort().forEach(function (d) {
+      var list = days[d].sort(byTime);
+      var lab = document.createElement('div'); lab.className = 'day-label' + (d === today ? ' today' : ''); lab.textContent = dayHead(d, today); box.appendChild(lab);
+      if (!list.length) { var e = document.createElement('div'); e.className = 'day-empty'; e.textContent = 'Nič za ta dan.'; box.appendChild(e); }
+      list.forEach(function (t) { box.appendChild(taskEl(t)); });
     });
   }
   $('scan-input').addEventListener('change', function (e) {
@@ -438,9 +502,9 @@
     if (!t) setTimeout(function () { $('t-naslov').focus(); }, 50);
   }
   $('op-filters').addEventListener('click', function (e) {
-    var b = e.target.closest('button[data-f]'); if (!b) return;
+    var b = e.target.closest('button'); if (!b) return;
     taskFilter = b.dataset.f;
-    document.querySelectorAll('#op-filters button').forEach(function (x) { x.classList.toggle('on', x === b); });
+    document.querySelectorAll('#op-filters button').forEach(function (x) { x.classList.toggle('sel', x === b); });
     renderTasks();
   });
   $('task-add').addEventListener('click', function () { openTask(null); });
@@ -489,6 +553,14 @@
     var aTot = avg('skupaj');
     $('st-avg').textContent = aTot ? eur0(aTot) : '–';
     $('st-avg-sub').textContent = f.skupaj && aTot ? 'napoved ' + pct(f.skupaj, aTot) : '';
+    var yr = c.mesec.split('-')[0], prevYr = String(+yr - 1), curM = c.mesec.split('-')[1];
+    var sumY = function (y, upto) { return r.months.filter(function (x) { return x.mesec.slice(0, 4) === y && x.mesec !== c.mesec && (!upto || x.mesec.slice(5, 7) <= upto); }).reduce(function (s, x) { return s + (x.skupaj || 0); }, 0); };
+    var thisYear = sumY(yr) + (c.skupaj || 0);
+    var lastSame = sumY(prevYr, curM), lastAll = sumY(prevYr);
+    $('st-year-label').textContent = 'Letos skupaj (' + yr + ')';
+    $('st-year').textContent = eur0(thisYear);
+    $('st-year-sub').textContent = !lastAll ? '' : lastSame === lastAll ? 'cel ' + prevYr + ': ' + eur0(lastAll) + ' (' + pct(thisYear, lastAll) + ')' :
+      'lani v istem obdobju: ' + eur0(lastSame) + (lastSame ? ' (' + pct(thisYear, lastSame) + ')' : '') + ' · cel ' + prevYr + ': ' + eur0(lastAll);
     var ly = r.lastYear || {};
     var rows = [['Cirkon obdelava + glazura', 'cz'], ['Cirkon rezkanje', 'rez'], ['Separiranje', 'sep'], ['Obdelava ogrodja', 'kkp'], ['KKP dokončane', 'kkpDone'], ['Maja (kosov)', 'majaKos']];
     $('st-table').innerHTML = '<tr><th>Delo</th><th>zdaj</th><th>povpr.</th><th>lani</th></tr>' + rows.map(function (row) {

@@ -167,3 +167,15 @@ dialog { max-height: 92vh; overflow-y: auto; }
 .auto-ico.cam { background: var(--teal-light); color: var(--teal); }
 .task.auto { background: #FFFBEB; border-color: #F1DC8C; }
 .task.bere { border-style: dashed; }
+/* Opravila po dnevih */
+.op-seg { margin: 4px 16px 10px; }
+.day-label { font-size: 13px; font-weight: 700; color: var(--ink); padding: 12px 4px 2px; }
+.day-label.today { color: var(--teal); }
+.day-label.warn { color: var(--warn); }
+.day-empty { font-size: 13px; color: var(--muted); padding: 2px 4px 4px; }
+/* Predlogi med tipkanjem */
+.sugg { display: flex; gap: 8px; flex-wrap: wrap; }
+.sugg-chip { background: var(--teal-light); border-color: var(--teal); color: var(--teal); font-weight: 600; }
+/* Letni zaslužek */
+.tile.wide { grid-column: 1 / -1; }
+.op-seg .who-btn.sel { background: #fff; color: var(--teal); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
