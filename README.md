@@ -1,4 +1,4 @@
-# Nueve – aplikacija za vnos dela
+# Amident (prej Nueve) – aplikacija za vnos dela
 
 Spletna aplikacija za telefon (dodaš jo na začetni zaslon iPhona). Rok slika delovni nalog, napiše ali nareče, kaj je bilo narejeno, in vnos gre takoj v Google Drive in tabelo »Nueve – nov sistem (prototip)«. Claude vnose nato prevzame: preveri cenik, vpiše v Nueve 2026, pošlje slike v Messenger.
 

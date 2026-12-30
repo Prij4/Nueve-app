@@ -1,4 +1,4 @@
-/* Nueve – aplikacija za vnos dela (Rok Prijatelj s.p.) */
+/* Amident (prej Nueve) – aplikacija za vnos dela (Rok Prijatelj s.p.) */
 (function () {
   'use strict';
 
